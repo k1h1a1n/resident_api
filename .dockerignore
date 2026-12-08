@@ -1,0 +1,13 @@
+# Keep the build context small and free of secrets.
+node_modules
+dist
+src/generated
+uploads
+*.log
+.env
+.env.*
+!.env.example
+deploy
+.git
+.vscode
+.idea

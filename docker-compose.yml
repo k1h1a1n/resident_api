@@ -1,0 +1,22 @@
+# Alternative to scripts/local-postgres.sh when Docker is available: docker compose up -d
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: nestora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nestora
+      POSTGRES_PASSWORD: nestora
+      POSTGRES_DB: nestora_dev
+    ports:
+      - '5434:5432'
+    volumes:
+      - nestora-postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nestora -d nestora_dev']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  nestora-postgres-data:

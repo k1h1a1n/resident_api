@@ -1,0 +1,73 @@
+# Nestora API on one EC2 server, using an Amazon RDS PostgreSQL database.
+# Run it through ./deploy.sh, which creates .env (with fresh secrets) on the first run.
+#
+#   internet ─► Caddy :80/:443 ─► api :3000 (internal) ─► RDS PostgreSQL (DATABASE_URL, SSL)
+#
+# Only Caddy is reachable from outside. Named volumes survive rebuilds:
+# uploads (chat photos, documents) and caddy_data (HTTPS certificates).
+
+name: nestora
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  # Checks the database (reachable, SSL, PostgreSQL 18+, creates it if missing), applies new
+  # migrations, then exits. Also the image for one-off tools, e.g.:
+  #   docker compose run --rm migrate npx prisma db seed
+  migrate:
+    build:
+      context: ..
+      target: build
+    image: nestora-api-tools:latest
+    env_file: .env
+    command: ["sh", "-c", "node scripts/db-check.mjs && npx prisma migrate deploy"]
+    restart: "no"
+    logging: *logging
+
+  api:
+    build:
+      context: ..
+      target: runtime
+    image: nestora-api:latest
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      PORT: "3000"
+      UPLOAD_DIR: /app/uploads
+      LOG_PRETTY: "false"
+    volumes:
+      - uploads:/app/uploads
+    expose:
+      - "3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # A domain name gets a free Let's Encrypt certificate; ":80" serves plain HTTP on the server's IP.
+      SITE_ADDRESS: ${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    logging: *logging
+
+volumes:
+  uploads:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,7 @@
+# Reverse proxy in front of the API. SITE_ADDRESS comes from DOMAIN in deploy/.env:
+#   api.example.com  HTTPS with an automatic Let's Encrypt certificate (HTTP redirects to HTTPS)
+#   :80              plain HTTP on the server's public IP (no domain yet)
+# WebSockets (Socket.IO) and large uploads pass through as they are.
+{$SITE_ADDRESS} {
+	reverse_proxy api:3000
+}

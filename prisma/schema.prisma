@@ -1,0 +1,1007 @@
+// Resident Management database schema.
+// Conventions: UUIDv7 ids (Postgres 18 uuidv7()), snake_case tables/columns, timestamptz(3),
+// society_id on society-owned rows, money as integer paise, no deletes for financial rows.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Society, flats, people ─────────────────────────
+
+model Society {
+  id                 String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name               String
+  address            String
+  city               String
+  approvalTimeoutSec Int      @default(60) @map("approval_timeout_sec")
+  billDueDay         Int      @default(10) @map("bill_due_day")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  wings Wing[]
+  flats Flat[]
+  users User[]
+
+  @@map("societies")
+}
+
+model Wing {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String   @map("society_id") @db.Uuid
+  name      String
+  floors    Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  society Society @relation(fields: [societyId], references: [id])
+  flats   Flat[]
+
+  @@unique([societyId, name])
+  @@map("wings")
+}
+
+enum Occupancy {
+  OWNER_OCCUPIED
+  RENTED
+  VACANT
+}
+
+model Flat {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String    @map("society_id") @db.Uuid
+  wingId    String    @map("wing_id") @db.Uuid
+  label     String
+  floor     Int
+  areaSqft  Int       @map("area_sqft")
+  occupancy Occupancy
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  society    Society         @relation(fields: [societyId], references: [id])
+  wing       Wing            @relation(fields: [wingId], references: [id])
+  users      User[]
+  members    FlatMember[]
+  vehicles   Vehicle[]
+  parking    ParkingSlot[]
+  visitors   Visitor[]
+  invites    PreApproval[]
+  bills      Bill[]
+  complaints Complaint[]
+  helpFlats  DailyHelpFlat[]
+
+  @@unique([societyId, label])
+  @@map("flats")
+}
+
+enum Role {
+  SUPER_ADMIN
+  COMMITTEE
+  RESIDENT
+  GUARD
+  STAFF
+}
+
+enum ResidentType {
+  OWNER
+  TENANT
+  FAMILY
+}
+
+enum CommitteeDesignation {
+  CHAIRMAN
+  SECRETARY
+  TREASURER
+  MEMBER
+}
+
+model User {
+  id                   String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId            String                @map("society_id") @db.Uuid
+  name                 String
+  /// E.164, e.g. +919876500001
+  phone                String                @unique
+  roles                Role[]
+  residentType         ResidentType?         @map("resident_type")
+  flatId               String?               @map("flat_id") @db.Uuid
+  designation          CommitteeDesignation?
+  /// Guard post, e.g. "Main Gate"
+  post                 String?
+  showPhoneInDirectory Boolean               @default(true) @map("show_phone_in_directory")
+  lastSeenAt           DateTime?             @map("last_seen_at") @db.Timestamptz(3)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt            DateTime?             @map("deleted_at") @db.Timestamptz(3)
+
+  society       Society              @relation(fields: [societyId], references: [id])
+  flat          Flat?                @relation(fields: [flatId], references: [id])
+  refreshTokens RefreshToken[]
+  memberships   ConversationMember[]
+  messages      Message[]
+
+  @@index([societyId])
+  @@index([flatId])
+  @@map("users")
+}
+
+enum MemberRelation {
+  OWNER
+  TENANT
+  SPOUSE
+  CHILD
+  PARENT
+  OTHER
+}
+
+model FlatMember {
+  id          String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId   String         @map("society_id") @db.Uuid
+  flatId      String         @map("flat_id") @db.Uuid
+  userId      String?        @map("user_id") @db.Uuid
+  name        String
+  relation    MemberRelation
+  phone       String?
+  createdById String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(3)
+
+  flat Flat @relation(fields: [flatId], references: [id])
+
+  @@index([flatId])
+  @@map("flat_members")
+}
+
+enum VehicleType {
+  CAR
+  BIKE
+}
+
+model Vehicle {
+  id          String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId   String      @map("society_id") @db.Uuid
+  flatId      String      @map("flat_id") @db.Uuid
+  type        VehicleType
+  number      String
+  model       String
+  parkingSlot String?     @map("parking_slot")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(3)
+
+  flat Flat @relation(fields: [flatId], references: [id])
+
+  @@map("vehicles")
+}
+
+model ParkingSlot {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String   @map("society_id") @db.Uuid
+  flatId    String?  @map("flat_id") @db.Uuid
+  code      String
+  /// "car" or "two-wheeler"
+  kind      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  flat Flat? @relation(fields: [flatId], references: [id])
+
+  @@unique([societyId, code])
+  @@map("parking_slots")
+}
+
+enum RegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Registration {
+  id              String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId       String             @map("society_id") @db.Uuid
+  name            String
+  phone           String
+  flatLabel       String             @map("flat_label")
+  residentType    ResidentType       @map("resident_type")
+  documentName    String             @map("document_name")
+  status          RegistrationStatus @default(PENDING)
+  rejectionReason String?            @map("rejection_reason")
+  decidedById     String?            @map("decided_by") @db.Uuid
+  decidedAt       DateTime?          @map("decided_at") @db.Timestamptz(3)
+  submittedAt     DateTime           @default(now()) @map("submitted_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([societyId, status])
+  @@map("registrations")
+}
+
+/// Per-society sequences (complaint tickets, receipt numbers per financial year).
+model Counter {
+  societyId String @map("society_id") @db.Uuid
+  key       String
+  value     Int
+
+  @@id([societyId, key])
+  @@map("counters")
+}
+
+// ───────────────────────── Auth ─────────────────────────
+
+model OtpRequest {
+  id         String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  phone      String
+  codeHash   String    @map("code_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  attempts   Int       @default(0)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  ip         String?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([phone, createdAt])
+  @@map("otp_requests")
+}
+
+model RefreshToken {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// All tokens from one login share a family; reuse of a rotated token revokes the family.
+  familyId     String    @map("family_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  replacedById String?   @map("replaced_by") @db.Uuid
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model DeviceToken {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+// ───────────────────────── Notices ─────────────────────────
+
+enum NoticeCategory {
+  GENERAL
+  URGENT
+  MAINTENANCE
+  MEETING
+  EVENT
+  RULES
+}
+
+enum NoticeAudience {
+  ALL
+  WING
+  OWNERS
+  TENANTS
+}
+
+model Notice {
+  id          String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId   String         @map("society_id") @db.Uuid
+  title       String
+  body        String
+  category    NoticeCategory
+  audience    NoticeAudience
+  wingNames   String[]       @map("wing_names")
+  pinned      Boolean        @default(false)
+  requiresAck Boolean        @default(false) @map("requires_ack")
+  /// Future time = scheduled publishing.
+  publishedAt DateTime       @map("published_at") @db.Timestamptz(3)
+  expiresAt   DateTime?      @map("expires_at") @db.Timestamptz(3)
+  /// Set once the publish push/realtime event went out (scheduled notices are sent by a job).
+  notifiedAt  DateTime?      @map("notified_at") @db.Timestamptz(3)
+  targetCount Int            @map("target_count")
+  postedBy    String         @map("posted_by")
+  createdById String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(3)
+
+  attachments NoticeAttachment[]
+  reads       NoticeRead[]
+
+  @@index([societyId, publishedAt])
+  @@map("notices")
+}
+
+model NoticeAttachment {
+  id         String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  noticeId   String @map("notice_id") @db.Uuid
+  name       String
+  /// "image" or "pdf"
+  kind       String
+  previewUrl String @map("preview_url")
+  sizeKb     Int    @map("size_kb")
+  pages      Int?
+
+  notice Notice @relation(fields: [noticeId], references: [id])
+
+  @@map("notice_attachments")
+}
+
+model NoticeRead {
+  noticeId         String    @map("notice_id") @db.Uuid
+  flatId           String    @map("flat_id") @db.Uuid
+  readAt           DateTime  @default(now()) @map("read_at") @db.Timestamptz(3)
+  acknowledgedAt   DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedById String?   @map("acknowledged_by") @db.Uuid
+
+  notice Notice @relation(fields: [noticeId], references: [id])
+
+  @@id([noticeId, flatId])
+  @@map("notice_reads")
+}
+
+// ───────────────────────── Visitors and gate ─────────────────────────
+
+enum VisitorPurpose {
+  GUEST
+  DELIVERY
+  CAB
+  SERVICE
+  DAILY_HELP
+}
+
+enum VisitorStatus {
+  PENDING
+  APPROVED
+  DENIED
+  LEFT_AT_GATE
+  NO_RESPONSE
+  CHECKED_IN
+  CHECKED_OUT
+}
+
+model Visitor {
+  id                String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId         String         @map("society_id") @db.Uuid
+  flatId            String         @map("flat_id") @db.Uuid
+  name              String
+  phone             String?
+  photoUrl          String?        @map("photo_url")
+  purpose           VisitorPurpose
+  company           String?
+  vehicleNumber     String?        @map("vehicle_number")
+  status            VisitorStatus
+  approvalExpiresAt DateTime?      @map("approval_expires_at") @db.Timestamptz(3)
+  respondedAt       DateTime?      @map("responded_at") @db.Timestamptz(3)
+  respondedBy       String?        @map("responded_by")
+  respondedById     String?        @map("responded_by_id") @db.Uuid
+  checkInAt         DateTime?      @map("check_in_at") @db.Timestamptz(3)
+  checkOutAt        DateTime?      @map("check_out_at") @db.Timestamptz(3)
+  preApprovalId     String?        @map("pre_approval_id") @db.Uuid
+  loggedBy          String?        @map("logged_by")
+  loggedById        String?        @map("logged_by_id") @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  flat Flat @relation(fields: [flatId], references: [id])
+
+  @@index([societyId, createdAt])
+  @@index([flatId, createdAt])
+  @@index([status, approvalExpiresAt])
+  @@map("visitors")
+}
+
+model PreApproval {
+  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId   String    @map("society_id") @db.Uuid
+  flatId      String    @map("flat_id") @db.Uuid
+  guestName   String    @map("guest_name")
+  guestPhone  String?   @map("guest_phone")
+  validOn     DateTime  @map("valid_on") @db.Date
+  code        String
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(3)
+  createdById String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  flat Flat @relation(fields: [flatId], references: [id])
+
+  @@index([societyId, code, validOn])
+  @@map("pre_approvals")
+}
+
+enum DailyHelpType {
+  MAID
+  COOK
+  DRIVER
+  NANNY
+  CLEANER
+}
+
+model DailyHelp {
+  id        String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String        @map("society_id") @db.Uuid
+  name      String
+  type      DailyHelpType
+  phone     String
+  isInside  Boolean       @default(false) @map("is_inside")
+  lastInAt  DateTime?     @map("last_in_at") @db.Timestamptz(3)
+  lastOutAt DateTime?     @map("last_out_at") @db.Timestamptz(3)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  flats DailyHelpFlat[]
+  logs  DailyHelpLog[]
+
+  @@map("daily_help")
+}
+
+model DailyHelpFlat {
+  dailyHelpId String @map("daily_help_id") @db.Uuid
+  flatId      String @map("flat_id") @db.Uuid
+  position    Int    @default(0)
+
+  help DailyHelp @relation(fields: [dailyHelpId], references: [id])
+  flat Flat      @relation(fields: [flatId], references: [id])
+
+  @@id([dailyHelpId, flatId])
+  @@map("daily_help_flats")
+}
+
+model DailyHelpLog {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  dailyHelpId String   @map("daily_help_id") @db.Uuid
+  /// "IN" or "OUT"
+  direction   String
+  at          DateTime @default(now()) @db.Timestamptz(3)
+  loggedById  String?  @map("logged_by") @db.Uuid
+
+  help DailyHelp @relation(fields: [dailyHelpId], references: [id])
+
+  @@map("daily_help_logs")
+}
+
+enum SosStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+model SosAlert {
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId         String    @map("society_id") @db.Uuid
+  raisedById        String    @map("raised_by_id") @db.Uuid
+  raisedBy          String    @map("raised_by")
+  flatId            String    @map("flat_id") @db.Uuid
+  flatLabel         String    @map("flat_label")
+  status            SosStatus @default(ACTIVE)
+  notifiedGuards    Int       @map("notified_guards")
+  notifiedCommittee Int       @map("notified_committee")
+  acknowledgedBy    String?   @map("acknowledged_by")
+  acknowledgedById  String?   @map("acknowledged_by_id") @db.Uuid
+  acknowledgedAt    DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  raisedAt          DateTime  @default(now()) @map("raised_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([societyId, status])
+  @@map("sos_alerts")
+}
+
+// ───────────────────────── Billing (audit-critical: never deleted) ─────────────────────────
+
+model BillingRule {
+  id               String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId        String   @map("society_id") @db.Uuid
+  ratePerSqftPaise Int      @map("rate_per_sqft_paise")
+  /// [{ label, amountPaise }]
+  fixedCharges     Json     @map("fixed_charges")
+  dueDay           Int      @map("due_day")
+  lateFeePaise     Int      @map("late_fee_paise")
+  graceDays        Int      @map("grace_days")
+  active           Boolean  @default(true)
+  createdById      String?  @map("created_by") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("billing_rules")
+}
+
+model Bill {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId   String   @map("society_id") @db.Uuid
+  flatId      String   @map("flat_id") @db.Uuid
+  /// YYYY-MM
+  period      String
+  periodLabel String   @map("period_label")
+  dueDate     DateTime @map("due_date") @db.Date
+  amountPaise Int      @map("amount_paise")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  flat     Flat       @relation(fields: [flatId], references: [id])
+  items    BillItem[]
+  payments Payment[]
+
+  @@unique([flatId, period])
+  @@index([societyId, period])
+  @@map("bills")
+}
+
+model BillItem {
+  id          String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  billId      String @map("bill_id") @db.Uuid
+  label       String
+  amountPaise Int    @map("amount_paise")
+  position    Int    @default(0)
+
+  bill Bill @relation(fields: [billId], references: [id])
+
+  @@map("bill_items")
+}
+
+enum PaymentMethod {
+  UPI
+  CARD
+  NET_BANKING
+  CASH
+  CHEQUE
+}
+
+enum PaymentStatus {
+  CREATED
+  CAPTURED
+  FAILED
+  REVERSED
+}
+
+model Payment {
+  id               String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId        String        @map("society_id") @db.Uuid
+  billId           String        @map("bill_id") @db.Uuid
+  flatId           String        @map("flat_id") @db.Uuid
+  amountPaise      Int           @map("amount_paise")
+  /// Late fee included in amount, frozen when the payment was created.
+  lateFeePaise     Int           @default(0) @map("late_fee_paise")
+  method           PaymentMethod
+  status           PaymentStatus @default(CREATED)
+  reference        String?
+  receiptNo        String?       @unique @map("receipt_no")
+  /// "razorpay", "dev" or "manual"
+  gateway          String
+  gatewayOrderId   String?       @unique @map("gateway_order_id")
+  gatewayPaymentId String?       @unique @map("gateway_payment_id")
+  paidAt           DateTime?     @map("paid_at") @db.Timestamptz(3)
+  paidById         String?       @map("paid_by_id") @db.Uuid
+  paidByName       String?       @map("paid_by_name")
+  recordedById     String?       @map("recorded_by") @db.Uuid
+  reversedAt       DateTime?     @map("reversed_at") @db.Timestamptz(3)
+  reversalReason   String?       @map("reversal_reason")
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  bill Bill @relation(fields: [billId], references: [id])
+
+  @@index([societyId, paidAt])
+  @@index([flatId])
+  @@map("payments")
+}
+
+model Expense {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId    String    @map("society_id") @db.Uuid
+  category     String
+  vendor       String
+  amountPaise  Int       @map("amount_paise")
+  spentOn      DateTime  @map("spent_on") @db.Date
+  billPhotoUrl String?   @map("bill_photo_url")
+  notes        String?
+  createdById  String?   @map("created_by") @db.Uuid
+  voidedAt     DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidReason   String?   @map("void_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([societyId, spentOn])
+  @@map("expenses")
+}
+
+// ───────────────────────── Polls (vote records are permanent) ─────────────────────────
+
+enum PollType {
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  YES_NO
+  RATING
+}
+
+enum PollEligibility {
+  ALL_RESIDENTS
+  OWNERS_ONLY
+}
+
+enum VoteScope {
+  PER_FLAT
+  PER_MEMBER
+}
+
+enum ResultVisibility {
+  ALWAYS
+  AFTER_VOTING
+  AFTER_CLOSE
+}
+
+model Poll {
+  id               String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId        String           @map("society_id") @db.Uuid
+  title            String
+  description      String?
+  type             PollType
+  eligibility      PollEligibility
+  voteScope        VoteScope        @map("vote_scope")
+  anonymous        Boolean          @default(true)
+  resultVisibility ResultVisibility @map("result_visibility")
+  allowVoteChange  Boolean          @default(false) @map("allow_vote_change")
+  startsAt         DateTime         @map("starts_at") @db.Timestamptz(3)
+  endsAt           DateTime         @map("ends_at") @db.Timestamptz(3)
+  quorumPercent    Int?             @map("quorum_percent")
+  createdBy        String           @map("created_by")
+  createdById      String?          @map("created_by_id") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  options PollOption[]
+  ballots PollBallot[]
+
+  @@index([societyId, endsAt])
+  @@map("polls")
+}
+
+model PollOption {
+  id       String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  pollId   String @map("poll_id") @db.Uuid
+  label    String
+  position Int
+
+  poll    Poll               @relation(fields: [pollId], references: [id])
+  choices PollBallotChoice[]
+
+  @@map("poll_options")
+}
+
+/// One ballot per voter. For per-flat polls flat_lock = flat_id, so the unique
+/// (poll_id, flat_lock) allows exactly one ballot per flat (NULLs don't collide).
+model PollBallot {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  pollId    String   @map("poll_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  flatId    String?  @map("flat_id") @db.Uuid
+  flatLock  String?  @map("flat_lock") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  poll    Poll               @relation(fields: [pollId], references: [id])
+  choices PollBallotChoice[]
+
+  @@unique([pollId, userId])
+  @@unique([pollId, flatLock])
+  @@map("poll_ballots")
+}
+
+model PollBallotChoice {
+  ballotId String @map("ballot_id") @db.Uuid
+  optionId String @map("option_id") @db.Uuid
+
+  ballot PollBallot @relation(fields: [ballotId], references: [id])
+  option PollOption @relation(fields: [optionId], references: [id])
+
+  @@id([ballotId, optionId])
+  @@map("poll_ballot_choices")
+}
+
+// ───────────────────────── Complaints ─────────────────────────
+
+model Staff {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String    @map("society_id") @db.Uuid
+  name      String
+  role      String
+  phone     String
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  complaints Complaint[]
+
+  @@map("staff")
+}
+
+enum ComplaintStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum ComplaintScope {
+  PERSONAL
+  COMMON_AREA
+}
+
+enum ComplaintCategory {
+  PLUMBING
+  ELECTRICAL
+  LIFT
+  SECURITY
+  CLEANING
+  PARKING
+  OTHER
+}
+
+model Complaint {
+  id           String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId    String            @map("society_id") @db.Uuid
+  ticketNo     String            @map("ticket_no")
+  title        String
+  description  String
+  category     ComplaintCategory
+  scope        ComplaintScope
+  flatId       String            @map("flat_id") @db.Uuid
+  raisedById   String            @map("raised_by_id") @db.Uuid
+  raisedByName String            @map("raised_by_name")
+  photoUrls    String[]          @map("photo_urls")
+  status       ComplaintStatus   @default(OPEN)
+  assignedToId String?           @map("assigned_to_id") @db.Uuid
+  rating       Int?
+  feedback     String?
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  flat       Flat              @relation(fields: [flatId], references: [id])
+  assignedTo Staff?            @relation(fields: [assignedToId], references: [id])
+  updates    ComplaintUpdate[]
+
+  @@unique([societyId, ticketNo])
+  @@index([societyId, createdAt])
+  @@map("complaints")
+}
+
+model ComplaintUpdate {
+  id          String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  complaintId String          @map("complaint_id") @db.Uuid
+  status      ComplaintStatus
+  note        String?
+  by          String
+  byId        String?         @map("by_id") @db.Uuid
+  at          DateTime        @default(now()) @db.Timestamptz(3)
+
+  complaint Complaint @relation(fields: [complaintId], references: [id])
+
+  @@index([complaintId, at])
+  @@map("complaint_updates")
+}
+
+// ───────────────────────── Directory ─────────────────────────
+
+enum ServiceCategory {
+  GROCERY
+  ELECTRICIAN
+  PLUMBER
+  CARPENTER
+  MEDICAL
+  LAUNDRY
+  PEST_CONTROL
+  TIFFIN
+}
+
+model ServiceListing {
+  id         String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId  String          @map("society_id") @db.Uuid
+  name       String
+  category   ServiceCategory
+  phone      String
+  address    String
+  distanceKm Float           @map("distance_km")
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt  DateTime?       @map("deleted_at") @db.Timestamptz(3)
+
+  ratings ServiceRating[]
+
+  @@map("services_directory")
+}
+
+model ServiceRating {
+  serviceId String   @map("service_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  rating    Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  service ServiceListing @relation(fields: [serviceId], references: [id])
+
+  @@id([serviceId, userId])
+  @@map("service_ratings")
+}
+
+enum EmergencyKind {
+  NATIONAL
+  POLICE
+  FIRE
+  AMBULANCE
+  WOMEN
+  HOSPITAL
+}
+
+model EmergencyContact {
+  id        String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String        @map("society_id") @db.Uuid
+  label     String
+  number    String
+  kind      EmergencyKind
+  note      String?
+  position  Int           @default(0)
+
+  @@map("emergency_contacts")
+}
+
+/// Office, gate cabin and similar non-person contacts.
+model SocietyContact {
+  id        String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId String @map("society_id") @db.Uuid
+  name      String
+  role      String
+  phone     String
+  position  Int    @default(0)
+
+  @@map("society_contacts")
+}
+
+// ───────────────────────── Chat ─────────────────────────
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum GroupKind {
+  WING
+  COMMITTEE
+  SOCIETY
+}
+
+enum MessageKind {
+  TEXT
+  IMAGE
+  DOCUMENT
+}
+
+model Conversation {
+  id            String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId     String           @map("society_id") @db.Uuid
+  type          ConversationType
+  title         String?
+  subtitle      String?
+  groupKind     GroupKind?       @map("group_kind")
+  /// Sorted "userA:userB" for direct chats, so each pair has one conversation.
+  directKey     String?          @unique @map("direct_key")
+  lastMessageAt DateTime?        @map("last_message_at") @db.Timestamptz(3)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@index([societyId])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  conversationId  String    @map("conversation_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  lastReadAt      DateTime? @map("last_read_at") @db.Timestamptz(3)
+  lastDeliveredAt DateTime? @map("last_delivered_at") @db.Timestamptz(3)
+  joinedAt        DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  senderId       String      @map("sender_id") @db.Uuid
+  /// Generated on the device; (sender_id, client_id) is unique so retries never duplicate.
+  clientId       String      @map("client_id")
+  kind           MessageKind
+  text           String?
+  /// { url, name, sizeKb, mime }
+  attachment     Json?
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id])
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@unique([senderId, clientId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model UserBlock {
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([blockerId, blockedId])
+  @@map("user_blocks")
+}
+
+model UserReport {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId  String   @map("society_id") @db.Uuid
+  reporterId String   @map("reporter_id") @db.Uuid
+  reportedId String   @map("reported_id") @db.Uuid
+  reason     String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("user_reports")
+}
+
+// ───────────────────────── Files and audit ─────────────────────────
+
+model StoredFile {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId    String?   @map("society_id") @db.Uuid
+  /// Unguessable storage key, also the public path segment.
+  key          String    @unique
+  name         String
+  mime         String
+  sizeKb       Int       @map("size_kb")
+  uploadedById String?   @map("uploaded_by") @db.Uuid
+  uploadedAt   DateTime? @map("uploaded_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("files")
+}
+
+enum AuditAction {
+  INSERT
+  UPDATE
+  DELETE
+}
+
+/// Written only by the audit_row_change() trigger; UPDATE/DELETE are blocked by trigger.
+model AuditLog {
+  id            String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  societyId     String?     @map("society_id") @db.Uuid
+  actorId       String?     @map("actor_id") @db.Uuid
+  action        AuditAction
+  tableName     String      @map("table_name")
+  recordId      String?     @map("record_id")
+  oldValues     Json?       @map("old_values")
+  newValues     Json?       @map("new_values")
+  changedFields String[]    @map("changed_fields")
+  requestId     String?     @map("request_id")
+  ipAddress     String?     @map("ip_address")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([societyId, tableName, recordId])
+  @@index([societyId, createdAt])
+  @@map("audit_logs")
+}
