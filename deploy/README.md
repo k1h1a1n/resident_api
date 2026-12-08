@@ -15,20 +15,51 @@ internet ─► Caddy :80 / :443 ─► Nestora API :3000 (internal) ─► Amaz
 
 ## 1. AWS setup (once)
 
-**RDS.** The engine version must be **PostgreSQL 18.x**, because the migrations use `uuidv7()`. Check the version in the database's Configuration tab. You'll need the endpoint, the master username and the password. The database can stay "not publicly accessible" as long as it's in the same VPC as the EC2 server.
+**Database.** Either kind works:
+- **Amazon RDS for PostgreSQL** with a password. It can stay "not publicly accessible" if it's in the same VPC as the EC2 server.
+- **Aurora PostgreSQL "express configuration"**, the kind with **Internet access gateway: Enabled** and no VPC. It only accepts IAM sign-in, so also follow [Aurora with IAM sign-in](#aurora-with-iam-sign-in) below.
+
+PostgreSQL **18** is best. On 13 to 17, the deploy adds the one function the migrations need from 18 (`uuidv7()`). Find the version in the database's Configuration tab, and the endpoint under Connectivity & security.
 
 **EC2.**
 - **AMI:** Amazon Linux 2023 (you log in as `ec2-user`) or Ubuntu 24.04 (you log in as `ubuntu`).
 - **Instance type:** `t3.small` or `t4g.small` (2 GB of memory). A 1 GB instance works too; `setup-server` adds swap so the build doesn't run out of memory.
 - **Disk:** 20 GB.
-- **VPC:** the same one as RDS.
+- **Region:** the same one as the database. Every request makes several database queries, and a database on another continent makes each one slow.
+- **VPC:** for RDS in a VPC, the same VPC.
 - **Address:** attach an **Elastic IP**, so the address doesn't change when the server restarts.
 
 **Security groups.**
 - **EC2:** allow inbound SSH (22) from *My IP*, and HTTP (80) and HTTPS (443) from anywhere.
-- **RDS:** allow inbound PostgreSQL (5432) with the source set to **the EC2 instance's security group**.
+- **RDS in a VPC:** allow inbound PostgreSQL (5432) with the source set to **the EC2 instance's security group**. Aurora express has no security group, so skip this step for it.
 
 **Domain (optional).** For HTTPS, point a DNS A record, such as `api.yourdomain.com`, at the Elastic IP before the first deploy. Without a domain, the API is served over plain HTTP at the Elastic IP. The current APK allows that.
+
+### Aurora with IAM sign-in
+
+Aurora express accepts no passwords. Instead, the API signs a short-lived token with the EC2 instance's IAM role each time it connects. Set this up before deploying.
+
+**1. Create an IAM role for the server.** In IAM → Roles → Create role:
+- **Trusted entity:** AWS service, **EC2**.
+- **Inline policy:** the one below. Replace `<account-id>` with your 12-digit account number (top-right menu) and the region if yours isn't Sydney.
+- **Name:** for example `nestora-api-server`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "rds-db:connect",
+    "Resource": "arn:aws:rds-db:ap-southeast-2:<account-id>:dbuser:*/postgres"
+  }]
+}
+```
+
+**2. Attach the role to the instance.** EC2 → your instance → Actions → Security → **Modify IAM role** → choose the role.
+
+**3. Let containers reach the role's credentials.** EC2 → your instance → Actions → Instance settings → **Modify instance metadata options** → set **Metadata response hop limit** to **2**. With the default of 1, programs inside Docker can't get the credentials.
+
+**4. First run of `./deploy.sh`.** Enter the endpoint, username `postgres`, and **leave the password empty**. The script then turns on IAM sign-in (`DB_IAM_AUTH=true` in `deploy/.env`).
 
 ## 2. The code on GitHub
 
@@ -107,7 +138,9 @@ The script pulls the code, rebuilds the images, applies any new migrations and r
 |---|---|
 | "No answer" | Check the RDS security group rule from section 1. |
 | "Wrong username or password" | Correct `DATABASE_URL` in `deploy/.env`. Special characters in the password must be URL-encoded; `deploy.sh` does this for you on the first run. |
-| "PostgreSQL … is too old" | The RDS database must be version 18.x. |
+| "PostgreSQL … is too old" | The database must be PostgreSQL 13 or newer (18 is best). |
+| "Couldn't create an IAM sign-in token" | Attach the IAM role to the instance, and set the metadata hop limit to 2 ([Aurora with IAM sign-in](#aurora-with-iam-sign-in)). |
+| "The database refused the IAM sign-in token" | The role's policy must allow `rds-db:connect` for this region, account and user (`postgres`). |
 | "Certificate not trusted" | Rebuild. The image downloads Amazon's RDS certificate bundle during the build. |
 
 Other problems:

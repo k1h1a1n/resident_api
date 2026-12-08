@@ -27,6 +27,8 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().min(8, 'RAZORPAY_WEBHOOK_SECRET is required'),
   OTP_REQUESTS_PER_MIN: z.coerce.number().int().positive().optional(),
   DEV_TOOLS: bool,
+  /** Sign in to the database with AWS IAM tokens instead of a password (Aurora express configuration). */
+  DB_IAM_AUTH: bool,
 });
 
 type Env = z.infer<typeof schema>;
@@ -56,6 +58,9 @@ export class AppConfig {
   }
   get databaseUrl(): string {
     return this.env.DATABASE_URL;
+  }
+  get dbIamAuth(): boolean {
+    return this.env.DB_IAM_AUTH;
   }
   get corsOrigins(): string[] {
     return this.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);

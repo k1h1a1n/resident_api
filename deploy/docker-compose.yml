@@ -1,4 +1,4 @@
-# Nestora API on one EC2 server, using an Amazon RDS PostgreSQL database.
+# Nestora API on one EC2 server, using an Amazon RDS or Aurora PostgreSQL database.
 # Run it through ./deploy.sh, which creates .env (with fresh secrets) on the first run.
 #
 #   internet ─► Caddy :80/:443 ─► api :3000 (internal) ─► RDS PostgreSQL (DATABASE_URL, SSL)
@@ -15,16 +15,17 @@ x-logging: &logging
     max-file: "5"
 
 services:
-  # Checks the database (reachable, SSL, PostgreSQL 18+, creates it if missing), applies new
-  # migrations, then exits. Also the image for one-off tools, e.g.:
-  #   docker compose run --rm migrate npx prisma db seed
+  # Checks the database (reachable, SSL, version, creates it if missing), applies new migrations,
+  # then exits. with-db-auth.mjs supplies an IAM token when DB_IAM_AUTH=true (Aurora express).
+  # Also the image for one-off tools, e.g.:
+  #   docker compose run --rm migrate node scripts/with-db-auth.mjs npx prisma db seed
   migrate:
     build:
       context: ..
       target: build
     image: nestora-api-tools:latest
     env_file: .env
-    command: ["sh", "-c", "node scripts/db-check.mjs && npx prisma migrate deploy"]
+    command: ["node", "scripts/with-db-auth.mjs", "sh", "-c", "node scripts/db-check.mjs && npx prisma migrate deploy"]
     restart: "no"
     logging: *logging
 

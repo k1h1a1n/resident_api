@@ -4,7 +4,7 @@
 #   ./deploy.sh setup-server   once per server: install Docker (Amazon Linux or Ubuntu), add swap if small
 #   ./deploy.sh                deploy or update: create .env on the first run, git pull, build, migrate, start
 #   ./deploy.sh seed           load the demo society (ERASES every table first)
-#   ./deploy.sh check-db       test the RDS connection (network, password, SSL, PostgreSQL version)
+#   ./deploy.sh check-db       test the database connection (network, sign-in, SSL, PostgreSQL version)
 #   ./deploy.sh status | logs | restart | stop | backup
 #
 # Options: --no-pull (deploy the code as it is on disk)
@@ -46,7 +46,7 @@ urlencode() {
 }
 
 write_env() {
-  local database_url="$1" domain="$2"
+  local database_url="$1" domain="$2" iam="${3:-false}"
   umask 077
   cat >"$ENV_FILE" <<EOF
 # Nestora API settings for this server, created by deploy.sh on $(date -u +%Y-%m-%d).
@@ -56,8 +56,11 @@ write_env() {
 # HTTPS (Let's Encrypt). Empty: plain HTTP on port 80 of the server's IP.
 DOMAIN=$domain
 
-# Amazon RDS PostgreSQL (18 or newer). RDS only accepts encrypted connections: keep sslmode=require.
+# Amazon RDS / Aurora PostgreSQL. AWS only accepts encrypted connections: keep sslmode=require.
 DATABASE_URL=$database_url
+# true: sign in with AWS IAM tokens instead of a password (required by Aurora "express configuration").
+# The EC2 instance then needs an IAM role allowing rds-db:connect (see README.md).
+DB_IAM_AUTH=$iam
 
 # Demo mode: every OTP is 123456 and the demo tools (simulated visitor, notice, SOS) are on.
 # The API has no SMS sender yet, so production mode (NODE_ENV=production without the next two
@@ -88,7 +91,7 @@ EOF
 ensure_env() {
   [ -f "$ENV_FILE" ] && return
   bold "First run: settings for this server"
-  local url="${DATABASE_URL:-}" domain="${DOMAIN:-}"
+  local url="${DATABASE_URL:-}" domain="${DOMAIN:-}" iam="${DB_IAM_AUTH:-false}"
   if [ -z "$url" ]; then
     if [ ! -t 0 ]; then
       write_env "postgresql://USER:PASSWORD@YOUR-RDS-ENDPOINT:5432/nestora?sslmode=require&schema=public" ""
@@ -99,14 +102,19 @@ ensure_env() {
     [ -n "$host" ] || die "The RDS endpoint is required."
     read -r -p "Port [5432]: " port
     read -r -p "Username [postgres]: " user
-    read -r -s -p "Password: " pass
+    read -r -s -p "Password (leave empty to sign in with IAM, e.g. Aurora express): " pass
     echo
-    [ -n "$pass" ] || die "The password is required."
     read -r -p "Database name (created if missing) [nestora]: " db
-    url="postgresql://$(urlencode "${user:-postgres}"):$(urlencode "$pass")@${host}:${port:-5432}/$(urlencode "${db:-nestora}")?sslmode=require&schema=public"
+    if [ -n "$pass" ]; then
+      url="postgresql://$(urlencode "${user:-postgres}"):$(urlencode "$pass")@${host}:${port:-5432}/$(urlencode "${db:-nestora}")?sslmode=require&schema=public"
+    else
+      iam=true
+      url="postgresql://$(urlencode "${user:-postgres}")@${host}:${port:-5432}/$(urlencode "${db:-nestora}")?sslmode=require&schema=public"
+      info "IAM sign-in: this EC2 instance needs an IAM role that allows rds-db:connect (see README.md)"
+    fi
     read -r -p "Domain for HTTPS (empty: plain HTTP on the server IP): " domain
   fi
-  write_env "$url" "$domain"
+  write_env "$url" "$domain" "$iam"
   ok "Saved $ENV_FILE (secrets generated, file readable only by you)"
 }
 
@@ -174,7 +182,7 @@ cmd_seed() {
   local answer
   read -r -p "Type 'erase' to continue: " answer
   [ "$answer" = erase ] || die "Cancelled."
-  dc run --rm migrate npx prisma db seed
+  dc run --rm migrate node scripts/with-db-auth.mjs npx prisma db seed
   dc restart api >/dev/null
   ok "Demo data loaded. Sign in with any demo number and OTP 123456 (see api/README.md)."
 }
@@ -182,7 +190,7 @@ cmd_seed() {
 cmd_check_db() {
   need_docker
   ensure_env
-  dc run --rm migrate node scripts/db-check.mjs
+  dc run --rm migrate node scripts/with-db-auth.mjs node scripts/db-check.mjs
 }
 
 cmd_status() {

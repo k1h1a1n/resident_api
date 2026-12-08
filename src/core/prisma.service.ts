@@ -3,6 +3,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { ClsService } from 'nestjs-cls';
 import { AppConfig } from '../config/app-config';
 import { Prisma, PrismaClient } from '../generated/prisma/client';
+import { dbPoolConfig } from './db-connection';
 import { AppCls } from './request-context';
 
 export type Tx = Prisma.TransactionClient;
@@ -13,7 +14,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     config: AppConfig,
     private readonly cls: ClsService<AppCls>,
   ) {
-    super({ adapter: new PrismaPg({ connectionString: config.databaseUrl }) });
+    super({ adapter: new PrismaPg(dbPoolConfig(config.databaseUrl, config.dbIamAuth)) });
   }
 
   async onModuleInit(): Promise<void> {

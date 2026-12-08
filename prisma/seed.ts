@@ -13,9 +13,12 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { buildDemoExpenses, buildSeed, createRng, extendSeed, NESTORA_PHONES, PERSONA_PHONES } from '@rm/shared/demo-data';
 import { NoticeAudience as NA, Occupancy as OC, PollEligibility as PE, PollType as PT, VoteScope as VS } from '@rm/shared/domain';
 import { createHash } from 'node:crypto';
+import { dbPoolConfig } from '../src/core/db-connection';
 import { PrismaClient, type Prisma } from '../src/generated/prisma/client';
 
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env['DATABASE_URL']! }) });
+const prisma = new PrismaClient({
+  adapter: new PrismaPg(dbPoolConfig(process.env['DATABASE_URL']!, ['true', '1'].includes(process.env['DB_IAM_AUTH'] ?? ''))),
+});
 
 /** Deterministic UUID (v5-style) so reseeding keeps the same ids. */
 function uid(key: string): string {

@@ -4,7 +4,9 @@
   "private": true,
   "description": "Nestora housing-society API (NestJS 11, Prisma 7, PostgreSQL 18, Socket.IO).",
   "license": "UNLICENSED",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",
@@ -27,6 +29,7 @@
     "predev": "node scripts/sync-shared.mjs --check && prisma generate"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1186.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/event-emitter": "^3.1.0",
