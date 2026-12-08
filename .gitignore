@@ -5,3 +5,5 @@ uploads/
 src/generated/
 *.log
 deploy/backups/
+.env.*
+!.env.example

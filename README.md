@@ -29,7 +29,7 @@ Run only one API on port 3000. Stop the Resident Management API (`apps/api`) bef
 
 ## Deploying to AWS
 
-To run the API on EC2 with Docker and Amazon RDS, see [deploy/README.md](deploy/README.md). After the one-time setup, `./deploy.sh` on the server pulls, builds, migrates and restarts.
+To run the API and its PostgreSQL database on EC2 with Docker, see [deploy/README.md](deploy/README.md). After the one-time setup, `./deploy.sh` on the server pulls, builds, migrates and restarts.
 
 ## Using it from a phone
 

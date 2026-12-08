@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Nestora API on EC2 (Docker Compose, Amazon RDS PostgreSQL). Run from anywhere; see README.md.
+# Nestora API on EC2: PostgreSQL, the API and Caddy in Docker Compose. Run from anywhere; see README.md.
 #
-#   ./deploy.sh setup-server   once per server: install Docker (Amazon Linux or Ubuntu), add swap if small
-#   ./deploy.sh                deploy or update: create .env on the first run, git pull, build, migrate, start
-#   ./deploy.sh seed           load the demo society (ERASES every table first)
-#   ./deploy.sh check-db       test the database connection (network, sign-in, SSL, PostgreSQL version)
-#   ./deploy.sh status | logs | restart | stop | backup
+#   ./deploy.sh setup-server     once per server: install Docker (Amazon Linux or Ubuntu), add swap if small
+#   ./deploy.sh                  deploy or update: create .env on the first run, git pull, build, migrate, start
+#   ./deploy.sh seed             load the demo society (ERASES every table first)
+#   ./deploy.sh backup           save the database and uploaded files to deploy/backups/
+#   ./deploy.sh restore <file>   replace the database with a backup (backups/db-….dump)
+#   ./deploy.sh status | logs | restart | stop | check-db
 #
 # Options: --no-pull (deploy the code as it is on disk)
 set -euo pipefail
@@ -32,21 +33,9 @@ need_docker() {
 
 secret() { openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
-# Percent-encodes a value for use inside a URL (RDS passwords may contain ! # $ % & …).
-urlencode() {
-  local LC_ALL=C s="$1" out="" c i hex
-  for ((i = 0; i < ${#s}; i++)); do
-    c="${s:i:1}"
-    case "$c" in
-      [a-zA-Z0-9.~_-]) out+="$c" ;;
-      *) printf -v hex '%%%02X' "'$c"; out+="$hex" ;;
-    esac
-  done
-  printf '%s' "$out"
-}
-
 write_env() {
-  local database_url="$1" domain="$2" iam="${3:-false}"
+  local domain="$1" db_password
+  db_password="$(secret)"
   umask 077
   cat >"$ENV_FILE" <<EOF
 # Nestora API settings for this server, created by deploy.sh on $(date -u +%Y-%m-%d).
@@ -56,11 +45,10 @@ write_env() {
 # HTTPS (Let's Encrypt). Empty: plain HTTP on port 80 of the server's IP.
 DOMAIN=$domain
 
-# Amazon RDS / Aurora PostgreSQL. AWS only accepts encrypted connections: keep sslmode=require.
-DATABASE_URL=$database_url
-# true: sign in with AWS IAM tokens instead of a password (required by Aurora "express configuration").
-# The EC2 instance then needs an IAM role allowing rds-db:connect (see README.md).
-DB_IAM_AUTH=$iam
+# The PostgreSQL container on this server. The password is set when the database is first created:
+# changing it here later doesn't change it inside the database.
+POSTGRES_PASSWORD=$db_password
+DATABASE_URL=postgresql://nestora:$db_password@db:5432/nestora?schema=public
 
 # Demo mode: every OTP is 123456 and the demo tools (simulated visitor, notice, SOS) are on.
 # The API has no SMS sender yet, so production mode (NODE_ENV=production without the next two
@@ -89,33 +77,19 @@ EOF
 }
 
 ensure_env() {
-  [ -f "$ENV_FILE" ] && return
-  bold "First run: settings for this server"
-  local url="${DATABASE_URL:-}" domain="${DOMAIN:-}" iam="${DB_IAM_AUTH:-false}"
-  if [ -z "$url" ]; then
-    if [ ! -t 0 ]; then
-      write_env "postgresql://USER:PASSWORD@YOUR-RDS-ENDPOINT:5432/nestora?sslmode=require&schema=public" ""
-      die "Created $ENV_FILE. Put your RDS details in DATABASE_URL, then run ./deploy.sh again."
-    fi
-    local host port user pass db
-    read -r -p "RDS endpoint (e.g. nestora.abc123.ap-south-1.rds.amazonaws.com): " host
-    [ -n "$host" ] || die "The RDS endpoint is required."
-    read -r -p "Port [5432]: " port
-    read -r -p "Username [postgres]: " user
-    read -r -s -p "Password (leave empty to sign in with IAM, e.g. Aurora express): " pass
-    echo
-    read -r -p "Database name (created if missing) [nestora]: " db
-    if [ -n "$pass" ]; then
-      url="postgresql://$(urlencode "${user:-postgres}"):$(urlencode "$pass")@${host}:${port:-5432}/$(urlencode "${db:-nestora}")?sslmode=require&schema=public"
-    else
-      iam=true
-      url="postgresql://$(urlencode "${user:-postgres}")@${host}:${port:-5432}/$(urlencode "${db:-nestora}")?sslmode=require&schema=public"
-      info "IAM sign-in: this EC2 instance needs an IAM role that allows rds-db:connect (see README.md)"
-    fi
-    read -r -p "Domain for HTTPS (empty: plain HTTP on the server IP): " domain
+  if [ -f "$ENV_FILE" ] && grep -q '^POSTGRES_PASSWORD=' "$ENV_FILE"; then return; fi
+  local domain="${DOMAIN:-}"
+  if [ -f "$ENV_FILE" ]; then
+    # Left over from the external-database (RDS/Aurora) setup: keep a copy, start fresh.
+    domain="$(grep -E '^DOMAIN=' "$ENV_FILE" | cut -d= -f2- || true)"
+    mv "$ENV_FILE" "$ENV_FILE.old"
+    info "deploy/.env was for an external database: saved it as deploy/.env.old and made a new one"
+  elif [ -t 0 ]; then
+    bold "First run: settings for this server"
+    read -r -p "Domain for HTTPS (press Enter for plain HTTP on the server's IP): " domain
   fi
-  write_env "$url" "$domain" "$iam"
-  ok "Saved $ENV_FILE (secrets generated, file readable only by you)"
+  write_env "$domain"
+  ok "Saved deploy/.env (database password and secrets generated, readable only by you)"
 }
 
 pull_code() {
@@ -159,7 +133,7 @@ cmd_up() {
   if ! dc up -d --remove-orphans; then
     echo
     dc logs --no-log-prefix --tail 40 migrate || true
-    die "Start-up stopped (see the database messages above). Test the connection with: ./deploy.sh check-db"
+    die "Start-up stopped (see the messages above). Check the database with: ./deploy.sh check-db"
   fi
   if wait_healthy; then
     docker image prune -f >/dev/null 2>&1 || true
@@ -202,10 +176,34 @@ cmd_status() {
 
 cmd_backup() {
   need_docker
+  [ -n "$(dc ps -q db)" ] || die "The database isn't running. Start it with ./deploy.sh"
   mkdir -p "$DEPLOY_DIR/backups"
-  local file="uploads-$(date +%Y%m%d-%H%M%S).tgz"
-  docker run --rm -v nestora_uploads:/data:ro -v "$DEPLOY_DIR/backups:/backup" alpine tar czf "/backup/$file" -C /data .
-  ok "Uploaded files saved to deploy/backups/$file (the database is backed up by RDS snapshots)"
+  local stamp
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  dc exec -T db pg_dump -U nestora -d nestora -Fc >"$DEPLOY_DIR/backups/db-$stamp.dump"
+  docker run --rm -v nestora_uploads:/data:ro -v "$DEPLOY_DIR/backups:/backup" alpine tar czf "/backup/uploads-$stamp.tgz" -C /data .
+  ok "Saved deploy/backups/db-$stamp.dump ($(du -h "$DEPLOY_DIR/backups/db-$stamp.dump" | cut -f1)) and uploads-$stamp.tgz"
+  echo "   Copy them off the server too, e.g. from your laptop:"
+  echo "   scp -i <your-key>.pem '$(whoami)@<elastic-ip>:$DEPLOY_DIR/backups/*$stamp*' ."
+}
+
+cmd_restore() {
+  need_docker
+  local file="${args[1]:-}"
+  [ -n "$file" ] && [ -f "$file" ] || die "Usage: ./deploy.sh restore backups/db-<date>.dump"
+  [ -n "$(dc ps -q db)" ] || die "The database isn't running. Start it with ./deploy.sh"
+  bold "This REPLACES everything in the database with $file."
+  local answer
+  read -r -p "Type 'replace' to continue: " answer
+  [ "$answer" = replace ] || die "Cancelled."
+  dc stop api >/dev/null
+  if dc exec -T db pg_restore -U nestora -d nestora --clean --if-exists --no-owner --single-transaction <"$file"; then
+    dc start api >/dev/null
+    wait_healthy && ok "Database restored from $file"
+  else
+    dc start api >/dev/null
+    die "The restore failed and nothing was changed (it runs as one transaction)."
+  fi
 }
 
 # Amazon Linux packages Docker without the Compose and Buildx plugins: fetch them from Docker's releases.
@@ -269,8 +267,9 @@ case "${args[0]:-up}" in
   status) cmd_status ;;
   logs) need_docker; dc logs -f --tail 200 api ;;
   restart) need_docker; dc restart api; wait_healthy && ok "Restarted" ;;
-  stop) need_docker; dc down; ok "Stopped (uploads and certificates are kept)" ;;
+  stop) need_docker; dc down; ok "Stopped. The database, uploads and certificates are kept." ;;
   backup) cmd_backup ;;
+  restore) cmd_restore ;;
   setup-server) cmd_setup_server ;;
   -h | --help | help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "Unknown command: ${args[0]}. Try ./deploy.sh help" ;;

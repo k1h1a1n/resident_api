@@ -1,10 +1,12 @@
-# Nestora API on one EC2 server, using an Amazon RDS or Aurora PostgreSQL database.
-# Run it through ./deploy.sh, which creates .env (with fresh secrets) on the first run.
+# Nestora API on one EC2 server: PostgreSQL 18, the API and Caddy (HTTPS), all in Docker.
+# Run it through ./deploy.sh, which creates .env (database password and secrets) on the first run.
 #
-#   internet ─► Caddy :80/:443 ─► api :3000 (internal) ─► RDS PostgreSQL (DATABASE_URL, SSL)
+#   internet ─► Caddy :80/:443 ─► api :3000 (internal) ─► db :5432 (internal)
 #
-# Only Caddy is reachable from outside. Named volumes survive rebuilds:
-# uploads (chat photos, documents) and caddy_data (HTTPS certificates).
+# Only Caddy is reachable from the internet. Postgres also listens on 127.0.0.1:5432 of the server,
+# for psql or an SSH tunnel. Named volumes survive rebuilds and `docker compose down`:
+#   pgdata (the database), uploads (chat photos, documents), caddy_data (HTTPS certificates).
+# Never run `docker compose down -v`: it deletes them.
 
 name: nestora
 
@@ -15,10 +17,27 @@ x-logging: &logging
     max-file: "5"
 
 services:
-  # Checks the database (reachable, SSL, version, creates it if missing), applies new migrations,
-  # then exits. with-db-auth.mjs supplies an IAM token when DB_IAM_AUTH=true (Aurora express).
-  # Also the image for one-off tools, e.g.:
-  #   docker compose run --rm migrate node scripts/with-db-auth.mjs npx prisma db seed
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nestora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is missing from deploy/.env}
+      POSTGRES_DB: nestora
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/18/docker.
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nestora -d nestora"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+
+  # Checks the database, applies new migrations, then exits. Also the image for one-off tools:
+  #   docker compose run --rm migrate npx prisma db seed
   migrate:
     build:
       context: ..
@@ -26,6 +45,9 @@ services:
     image: nestora-api-tools:latest
     env_file: .env
     command: ["node", "scripts/with-db-auth.mjs", "sh", "-c", "node scripts/db-check.mjs && npx prisma migrate deploy"]
+    depends_on:
+      db:
+        condition: service_healthy
     restart: "no"
     logging: *logging
 
@@ -46,6 +68,8 @@ services:
     expose:
       - "3000"
     depends_on:
+      db:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     logging: *logging
@@ -69,6 +93,7 @@ services:
     logging: *logging
 
 volumes:
+  pgdata:
   uploads:
   caddy_data:
   caddy_config:
