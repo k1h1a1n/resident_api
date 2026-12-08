@@ -122,8 +122,20 @@ The copied API had no endpoints for these features, so they were added here:
 | `GET /committee/ledger` | Committee | Every flat's dues: outstanding amount, unpaid and overdue bills, and status |
 | `POST /payments/offline` | Committee | Records cash or a cheque that clears all of a flat's unpaid bills, in one transaction |
 | `GET /billing/cycles` | Committee | Billed, paid and collected totals for each month |
+| `GET /committee/flats` | Committee | Every flat with its owners, tenants and family, and who can sign in |
+| `POST /committee/flats/:flatId/people` | Committee | Adds an owner, tenant or family member; with `appAccess`, creates their login (their number + OTP) |
+| `PUT /committee/people/:id` | Committee | Edits a person, moves them to another flat, or gives or removes app access |
+| `DELETE /committee/people/:id` | Committee | Moves a person out. The records are kept, and their sessions end. |
+| `PATCH /committee/flats/:flatId` | Committee | Changes a flat's carpet area or occupancy |
 
 Payments now include `reversed` and `reversalReason`.
+
+A flat's occupancy follows its people:
+- Rented while a tenant is listed.
+- Owner-occupied while anyone else listed can sign in.
+- Vacant otherwise.
+
+Committee members can't move themselves out or remove their own access. Neither can they do that to someone who is also on the committee or staff: that person's role has to change first.
 
 `OTP_REQUESTS_PER_MIN` raises the OTP rate limit so you can switch demo accounts quickly. While `OTP_DEV_CODE` is set, the per-phone resend wait is skipped.
 

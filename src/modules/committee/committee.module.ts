@@ -30,6 +30,7 @@ import {
 } from '../../generated/prisma/client';
 import { BillingModule } from '../billing/billing.module';
 import { BillingService } from '../billing/billing.service';
+import { FlatAdminController, FlatAdminService } from './flat-admin';
 
 class DecisionDto {
   @IsBoolean() approve!: boolean;
@@ -250,5 +251,5 @@ export class CommitteeController {
   }
 }
 
-@Module({ imports: [BillingModule], controllers: [CommitteeController], providers: [CommitteeService] })
+@Module({ imports: [BillingModule], controllers: [CommitteeController, FlatAdminController], providers: [CommitteeService, FlatAdminService] })
 export class CommitteeModule {}

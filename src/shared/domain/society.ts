@@ -85,3 +85,43 @@ export interface AddFamilyMemberRequest {
   relation: MemberRelation;
   phone?: string;
 }
+
+/** Someone listed on a flat, as the committee manages it. */
+export interface FlatPerson {
+  /** The flat-member record: the handle for edits. */
+  id: Id;
+  flatId: Id;
+  /** Set when the person can sign in to the app. */
+  userId?: Id;
+  name: string;
+  relation: MemberRelation;
+  phone?: string;
+  /** Can sign in to the app (with this phone number). */
+  hasAccount: boolean;
+  /** Also on the committee or staff: their access can't be removed from the flat screen. */
+  hasOtherRoles: boolean;
+  addedAt: IsoDateTime;
+}
+
+/** A flat with everyone listed on it, for the committee's Residents & Flats screen. */
+export interface ManagedFlat extends Flat {
+  people: FlatPerson[];
+}
+
+/** Add or edit an owner, tenant or family member (committee only). */
+export interface SaveFlatPersonRequest {
+  name: string;
+  relation: MemberRelation;
+  /** Indian mobile number; required with appAccess. */
+  phone?: string;
+  /** Let them sign in to the app with this number. */
+  appAccess: boolean;
+  /** Edit only: move the person to another flat. */
+  flatId?: Id;
+}
+
+export interface UpdateFlatRequest {
+  /** Carpet area; future maintenance bills use it. */
+  areaSqft?: number;
+  occupancy?: Occupancy;
+}
