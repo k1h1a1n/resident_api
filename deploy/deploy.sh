@@ -23,9 +23,17 @@ die() { printf '\033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
 dc() { docker compose "$@"; }
 
+# Compose needs Buildx 0.17 or newer to build images; distributions often ship an older one.
+buildx_ok() {
+  local v
+  v="$(docker buildx version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 | tr -d v)"
+  [ -n "$v" ] && [ "$(printf '%s\n' 0.17.0 "$v" | sort -V | head -1)" = 0.17.0 ]
+}
+
 need_docker() {
   command -v docker >/dev/null || die "Docker isn't installed. Run: ./deploy.sh setup-server"
   docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is missing. Run: ./deploy.sh setup-server"
+  buildx_ok || die "Docker Buildx is missing or older than 0.17 (Compose needs it to build). Run: ./deploy.sh setup-server"
   if ! docker info >/dev/null 2>&1; then
     die "Can't talk to Docker. If you just ran setup-server, log out and back in (or run: newgrp docker)."
   fi
@@ -206,7 +214,8 @@ cmd_restore() {
   fi
 }
 
-# Amazon Linux packages Docker without the Compose and Buildx plugins: fetch them from Docker's releases.
+# Amazon Linux packages Docker without Compose and with an old Buildx: fetch current ones from Docker's
+# releases into /usr/local/lib/docker/cli-plugins, which takes precedence over the system's copies.
 install_docker_plugins() {
   local dir=/usr/local/lib/docker/cli-plugins arch tag
   sudo mkdir -p "$dir"
@@ -215,8 +224,8 @@ install_docker_plugins() {
     sudo curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" -o "$dir/docker-compose"
     sudo chmod +x "$dir/docker-compose"
   fi
-  if ! docker buildx version >/dev/null 2>&1; then
-    info "Installing the Docker Buildx plugin"
+  if ! buildx_ok; then
+    info "Installing a current Docker Buildx plugin"
     arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
     tag="$(curl -fsSL https://api.github.com/repos/docker/buildx/releases/latest | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
     [ -n "$tag" ] || die "Couldn't look up the latest Docker Buildx release. Try again in a minute."
