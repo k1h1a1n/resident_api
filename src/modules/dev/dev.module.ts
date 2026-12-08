@@ -48,7 +48,8 @@ import { VisitorsModule } from '../visitors/visitors.module';
 import { VisitorsService } from '../visitors/visitors.service';
 
 // Demo logins (including the Nestora family and staff): never simulated as neighbours.
-const PERSONAS = new Set<string>([...Object.values(PERSONA_PHONES), ...Object.values(NESTORA_PHONES)]);
+// Real testers (SEED_TESTERS) are added to these at start-up.
+const PERSONAS = [...Object.values(PERSONA_PHONES), ...Object.values(NESTORA_PHONES)];
 /** Seeded neighbours who are "online" in the demo (they read and reply in chat). */
 const ALWAYS_ONLINE = new Set(['+919876500011', '+919876500012', '+919876500013']);
 const DIRECT_REPLIES = ['Sure, I’ll check and get back to you.', 'Thanks for letting me know!', 'Okay, noted 👍', 'Can we discuss this at the AGM?', 'I’ll ask the office to look into it.', 'Sounds good!'];
@@ -70,7 +71,8 @@ const SAMPLE_VISITORS = [
 ];
 
 class SettingsDto {
-  @IsBoolean() fastTimers!: boolean;
+  @IsOptional() @IsBoolean() fastTimers?: boolean;
+  @IsOptional() @IsBoolean() simulateNeighbours?: boolean;
 }
 
 class DelayDto {
@@ -86,13 +88,21 @@ const toAuth = (u: User): AuthUser => ({
   residentType: u.residentType ?? undefined,
 });
 
-/** Simulated neighbours so a single-device demo against the real API still feels alive. */
+/**
+ * Simulated neighbours, so a single-device demo against the real API still feels alive: seeded
+ * residents vote in open polls, reply in chat, answer visitors, and complaints and SOS alerts
+ * move along. Off unless SIMULATE_NEIGHBOURS=true or switched on from the app's Demo Controls,
+ * because with several real testers the extra activity looks like a bug.
+ */
 @Injectable()
 export class DevSimulationService implements OnApplicationBootstrap {
   private readonly logger = new Logger('DevSimulation');
   fastTimers = false;
+  private simulate = false;
   private personaIds = new Set<string>();
   private personaFlats = new Set<string>();
+  /** Seeded neighbours who look online (and read and reply in chat) while the simulation runs. */
+  private readonly onlineNeighbours: string[] = [];
   private readonly pollLoops = new Set<string>();
   private replyIndex = 0;
 
@@ -112,18 +122,36 @@ export class DevSimulationService implements OnApplicationBootstrap {
     return this.config.devTools;
   }
 
+  /** True while seeded neighbours act on their own. */
+  get simulating(): boolean {
+    return this.enabled && this.simulate;
+  }
+
+  setSimulateNeighbours(on: boolean): void {
+    this.simulate = this.enabled && on;
+    this.realtime.simulatedOnline.clear();
+    if (this.simulate) for (const id of this.onlineNeighbours) this.realtime.simulatedOnline.add(id);
+    // Running poll loops see the switch on their next tick and stop by themselves.
+  }
+
   async onApplicationBootstrap(): Promise<void> {
     if (!this.enabled) return;
+    const personas = new Set([...PERSONAS, ...this.config.testers.map((t) => t.phone)]);
     const residents = await this.prisma.user.findMany({ where: { roles: { has: Role.RESIDENT }, deletedAt: null } });
     for (const u of residents) {
-      if (PERSONAS.has(u.phone)) {
+      if (personas.has(u.phone)) {
         this.personaIds.add(u.id);
         if (u.flatId) this.personaFlats.add(u.flatId);
       } else if (ALWAYS_ONLINE.has(u.phone) || parseInt(u.id.replace(/-/g, '').slice(-4), 16) % 3 === 0) {
-        this.realtime.simulatedOnline.add(u.id);
+        this.onlineNeighbours.push(u.id);
       }
     }
-    this.logger.log(`Dev tools on: ${this.realtime.simulatedOnline.size} simulated neighbours online`);
+    this.setSimulateNeighbours(this.config.simulateNeighbours);
+    this.logger.log(
+      this.simulate
+        ? `Dev tools on: neighbour simulation running, ${this.onlineNeighbours.length} neighbours online`
+        : 'Dev tools on: neighbour simulation off (SIMULATE_NEIGHBOURS or the app\'s Demo Controls turn it on)',
+    );
   }
 
   ms(normal: number, fast: number): number {
@@ -142,7 +170,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
 
   @OnEvent(DomainEvent.VisitorCreated)
   onVisitor(e: VisitorCreatedEvent): void {
-    if (!this.enabled || this.personaFlats.has(e.visitor.flatId) || e.wingName === 'C') return;
+    if (!this.simulating || this.personaFlats.has(e.visitor.flatId) || e.wingName === 'C') return;
     this.later(this.ms(4000 + Math.random() * 3000, 2500), async () => {
       const resident = (await this.lookup.residentsOf(e.visitor.flatId))[0];
       const decision = e.visitor.purpose === cast<PurposeDto>(VisitorPurpose.DELIVERY) ? ApprovalDecision.LeaveAtGate : ApprovalDecision.Approve;
@@ -154,7 +182,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
 
   @OnEvent(DomainEvent.SosRaised)
   onSos(e: SosRaisedEvent): void {
-    if (!this.enabled || e.simulated) return;
+    if (!this.simulating || e.simulated) return;
     this.later(this.ms(9000, 5000), async () => this.sos.acknowledgeAs(e.alert.id, await this.visitors.firstGuard(e.societyId)));
   }
 
@@ -162,7 +190,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
 
   @OnEvent(DomainEvent.ComplaintCreated)
   onComplaint(e: ComplaintCreatedEvent): void {
-    if (!this.enabled) return;
+    if (!this.simulating) return;
     this.later(this.ms(9000, 4000), async () => {
       const current = await this.prisma.complaint.findUnique({ where: { id: e.complaint.id } });
       if (current?.status !== ComplaintStatus.OPEN) return;
@@ -183,7 +211,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
 
   @OnEvent(DomainEvent.ChatMessageSent)
   onChatMessage(e: ChatMessageSentEvent): void {
-    if (!this.enabled || this.isSimulated(e.message.senderId) || e.message.clientId.startsWith('sim-')) return;
+    if (!this.simulating || this.isSimulated(e.message.senderId) || e.message.clientId.startsWith('sim-')) return;
     const others = e.memberIds.filter((id) => id !== e.message.senderId && this.isSimulated(id));
     if (!others.length) return;
     const convId = e.message.conversationId;
@@ -215,7 +243,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
 
   @OnEvent(DomainEvent.PollRoomJoined)
   onPollJoined(e: PollRoomJoinedEvent): void {
-    if (!this.enabled || this.pollLoops.has(e.pollId)) return;
+    if (!this.simulating || this.pollLoops.has(e.pollId)) return;
     this.pollLoops.add(e.pollId);
     const tick = async (): Promise<void> => {
       const keepGoing = await this.simulateVote(e.pollId, e.societyId).catch(() => false);
@@ -226,6 +254,7 @@ export class DevSimulationService implements OnApplicationBootstrap {
   }
 
   private async simulateVote(pollId: string, societyId: string): Promise<boolean> {
+    if (!this.simulating) return false;
     if (!(await this.realtime.socketsIn(room.poll(pollId))).length) return false;
     const poll = await this.polls.find(societyId, pollId);
     const now = new Date();
@@ -290,15 +319,18 @@ export class DevController {
   @Get('status')
   status() {
     this.guard();
-    return { devTools: true, fastTimers: this.sim.fastTimers };
+    return { devTools: true, fastTimers: this.sim.fastTimers, simulateNeighbours: this.sim.simulating };
   }
 
   @Put('settings')
   async settings(@CurrentUser() user: AuthUser, @Body() dto: SettingsDto) {
     this.guard();
-    this.sim.fastTimers = dto.fastTimers;
-    await this.prisma.society.update({ where: { id: user.societyId }, data: { approvalTimeoutSec: dto.fastTimers ? 15 : 60 } });
-    return { fastTimers: dto.fastTimers };
+    if (dto.fastTimers !== undefined) {
+      this.sim.fastTimers = dto.fastTimers;
+      await this.prisma.society.update({ where: { id: user.societyId }, data: { approvalTimeoutSec: dto.fastTimers ? 15 : 60 } });
+    }
+    if (dto.simulateNeighbours !== undefined) this.sim.setSimulateNeighbours(dto.simulateNeighbours);
+    return { fastTimers: this.sim.fastTimers, simulateNeighbours: this.sim.simulating };
   }
 
   @Post('simulate/visitor')

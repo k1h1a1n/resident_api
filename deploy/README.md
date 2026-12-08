@@ -116,6 +116,20 @@ The database and the uploaded files both live **only on this server's disk**. Tw
 | No HTTPS certificate | The domain's A record must point at the Elastic IP, and ports 80 and 443 must be open. Run `docker compose logs caddy`. |
 | The app can't connect | Open the health address in the phone's browser first. If that fails, check the security group's port 80 rule. |
 
+## Testers with their own numbers
+
+To let real people sign in with their own phone numbers, add one line to `deploy/.env` on the server:
+
+```bash
+nano ~/nestora/resident_api/deploy/.env
+# add:  SEED_TESTERS=Name:+919800000001,Other Name:9800000002
+./deploy.sh seed
+```
+
+`seed` makes each tester the owner of a flat (A-103, A-202, A-203, …) and erases everything else, so it's best done before testing starts. Everyone signs in with OTP `123456`. The numbers stay on the server: `deploy/.env` isn't in git.
+
+Seeded neighbours voting, replying in chat or answering visitors on their own is the demo simulation. It's off unless `SIMULATE_NEIGHBOURS=true` is set, or someone turns on **Simulated neighbours** in the app's Demo Controls.
+
 ## Demo mode, and what production needs
 
 The generated settings run in **demo mode**:

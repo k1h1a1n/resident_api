@@ -28,7 +28,8 @@ const PHONES = {
   admin: '+919876500053',
   advisor: '+919876500054',
 };
-const PERSONA_FLATS = new Set(['A-101', 'B-203', 'A-304']);
+// Demo logins' flats and the testers' flats (TESTER_FLAT_LABELS in src/core/testers.ts) are left alone.
+const PERSONA_FLATS = new Set(['A-101', 'B-203', 'A-304', 'A-103', 'A-202', 'A-203', 'A-301', 'A-302', 'A-401', 'A-402']);
 
 let passed = 0;
 let failed = 0;

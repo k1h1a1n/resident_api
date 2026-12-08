@@ -4,7 +4,8 @@
  * occupied flat, real ballots, notice reads and service ratings matching the demo numbers.
  *
  * Also adds the Nestora personas (the rest of the Sharma family in A-101 and the Accounts,
- * Facility Manager, Platform Admin and Wealth Advisor logins) via extendSeed.
+ * Facility Manager, Platform Admin and Wealth Advisor logins) via extendSeed, and the real
+ * testers listed in SEED_TESTERS (see src/core/testers.ts), each as the owner of a flat.
  *
  * Run: npm run db:seed (wipes and reloads the dev database).
  */
@@ -14,6 +15,7 @@ import { buildDemoExpenses, buildSeed, createRng, extendSeed, NESTORA_PHONES, PE
 import { NoticeAudience as NA, Occupancy as OC, PollEligibility as PE, PollType as PT, VoteScope as VS } from '@rm/shared/domain';
 import { createHash } from 'node:crypto';
 import { dbPoolConfig } from '../src/core/db-connection';
+import { parseTesters, type Tester } from '../src/core/testers';
 import { PrismaClient, type Prisma } from '../src/generated/prisma/client';
 
 const prisma = new PrismaClient({
@@ -38,6 +40,17 @@ const dateCol = (d: string) => new Date(`${d}T00:00:00.000Z`);
 async function main(): Promise<void> {
   const now = new Date();
   const s = extendSeed(buildSeed(now));
+
+  // Real testers (SEED_TESTERS): each replaces the generated owner of one flat.
+  const testers = parseTesters(process.env['SEED_TESTERS']);
+  const testerByFlat = new Map<string, Tester>();
+  for (const t of testers) {
+    const flat = s.flats.find((f) => f.label === t.flatLabel);
+    if (!flat || flat.occupancy !== OC.OwnerOccupied || s.users.some((u) => u.flatId === flat.id)) {
+      throw new Error(`Flat ${t.flatLabel} is not free for a tester; update TESTER_FLAT_LABELS in src/core/testers.ts`);
+    }
+    testerByFlat.set(flat.id, t);
+  }
   const rng = createRng(4242);
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(rng.next() * xs.length)];
   const shuffle = <T>(xs: T[]) => {
@@ -91,7 +104,15 @@ async function main(): Promise<void> {
     phone: m.phone ?? null,
     createdAt: date(m.addedAt),
   }));
-  const flatsWithUser = new Set(s.users.filter((u) => u.flatId).map((u) => u.flatId!));
+  for (const [flatId, t] of testerByFlat) {
+    const id = uid(`tester-${flatId}`);
+    users.push({
+      id, societyId, name: t.name, phone: t.phone, roles: ['RESIDENT'], residentType: 'OWNER', flatId: uid(flatId),
+      showPhoneInDirectory: false, lastSeenAt: now,
+    });
+    members.push({ id: uid(`testerm-${flatId}`), societyId, flatId: uid(flatId), userId: id, name: t.name, relation: 'OWNER', phone: t.phone, createdAt: new Date(now.getTime() - 400 * 86_400_000) });
+  }
+  const flatsWithUser = new Set([...s.users.filter((u) => u.flatId).map((u) => u.flatId!), ...testerByFlat.keys()]);
   let phoneSeq = 0;
   const nextPhone = () => `+9197${String(30000000 + phoneSeq++ * 137).padStart(8, '0')}`;
   for (const f of s.flats.filter((x) => x.occupancy !== OC.Vacant && !flatsWithUser.has(x.id))) {
@@ -123,8 +144,8 @@ async function main(): Promise<void> {
   await prisma.user.createMany({ data: users.map(({ mockId: _m, ...u }) => u) });
   await prisma.flatMember.createMany({ data: members });
 
-  // Demo logins are kept out of the simulated numbers (ballots, reads, ratings) so the demo starts clean.
-  const personaPhones = new Set<string>([...Object.values(PERSONA_PHONES), ...Object.values(NESTORA_PHONES)]);
+  // Demo logins and testers are kept out of the simulated numbers (ballots, reads, ratings) so they start clean.
+  const personaPhones = new Set<string>([...Object.values(PERSONA_PHONES), ...Object.values(NESTORA_PHONES), ...testers.map((t) => t.phone)]);
   const personaIds = new Set(users.filter((u) => personaPhones.has(u.phone)).map((u) => u.id));
   const personaFlats = new Set(users.filter((u) => personaPhones.has(u.phone) && u.flatId).map((u) => u.flatId!));
   const residents = users.filter((u) => (u.roles as string[]).includes('RESIDENT') && u.flatId);
@@ -249,7 +270,7 @@ async function main(): Promise<void> {
       id: uid(p.id), societyId, billId: uid(p.billId), flatId: uid(p.flatId), amountPaise: p.amountPaise,
       lateFeePaise: billById.get(p.billId)?.frozenLateFeePaise ?? 0, method: p.method, status: 'CAPTURED' as const,
       reference: p.reference, receiptNo: p.receiptNo, gateway: p.method === 'CASH' || p.method === 'CHEQUE' ? 'manual' : 'dev',
-      paidAt: date(p.paidAt), paidByName: p.paidBy, paidById: residentsByFlat.get(uid(p.flatId))?.[0]?.id ?? null, createdAt: date(p.paidAt),
+      paidAt: date(p.paidAt), paidByName: testerByFlat.get(p.flatId)?.name ?? p.paidBy, paidById: residentsByFlat.get(uid(p.flatId))?.[0]?.id ?? null, createdAt: date(p.paidAt),
     })),
   });
   const receiptMax = new Map<string, number>();
@@ -375,6 +396,7 @@ async function main(): Promise<void> {
   console.log(`Seeded ${s.society.name}: ${s.flats.length} flats, ${count} users, ${s.bills.length} bills, ${ballots.length} ballots.`);
   console.log(`Demo logins (OTP from OTP_DEV_CODE, default 123456): owner ${PERSONA_PHONES.owner}, tenant ${PERSONA_PHONES.tenant}, committee ${PERSONA_PHONES.committee}, guard ${PERSONA_PHONES.guard}`);
   console.log(`Nestora logins: ${Object.entries(NESTORA_PHONES).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  console.log(testers.length ? `Testers (own numbers, same OTP): ${testers.map((t) => `${t.name} ${t.flatLabel}`).join(', ')}` : 'No testers (SEED_TESTERS is empty).');
 }
 
 main()

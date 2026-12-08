@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
+import { parseTesters, type Tester } from '../core/testers';
 
 const bool = z
   .string()
@@ -27,6 +28,23 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().min(8, 'RAZORPAY_WEBHOOK_SECRET is required'),
   OTP_REQUESTS_PER_MIN: z.coerce.number().int().positive().optional(),
   DEV_TOOLS: bool,
+  /**
+   * With DEV_TOOLS: seeded neighbours vote in open polls, reply in chat, answer visitors and move
+   * complaints along on their own. Off by default, so real testers only see each other's actions.
+   * Can also be switched at runtime from the app's Demo Controls.
+   */
+  SIMULATE_NEIGHBOURS: bool,
+  /** Real testers, "Name:phone,Name:phone" (see core/testers.ts). Kept out of the repository. */
+  SEED_TESTERS: z
+    .string()
+    .optional()
+    .superRefine((v, ctx) => {
+      try {
+        parseTesters(v);
+      } catch (e) {
+        ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : String(e) });
+      }
+    }),
   /** Sign in to the database with AWS IAM tokens instead of a password (Aurora express configuration). */
   DB_IAM_AUTH: bool,
 });
@@ -94,5 +112,12 @@ export class AppConfig {
   }
   get devTools(): boolean {
     return !this.isProduction && this.env.DEV_TOOLS;
+  }
+  /** Starting value of the neighbour simulation (DEV_TOOLS only); the app can switch it. */
+  get simulateNeighbours(): boolean {
+    return this.devTools && this.env.SIMULATE_NEIGHBOURS;
+  }
+  get testers(): Tester[] {
+    return parseTesters(this.env.SEED_TESTERS);
   }
 }

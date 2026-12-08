@@ -63,6 +63,31 @@ Every account uses OTP **123456** (`OTP_DEV_CODE`). Sign in with any of these nu
 
 The sample-account buttons on the app's sign-in screen do this for you.
 
+### Testers with their own numbers
+
+Real people can join the demo society with their own phone numbers and the same OTP. The numbers aren't stored in this repository, which is public. List them in `.env` (on the server, `deploy/.env`):
+
+```
+SEED_TESTERS=Name:+919800000001,Other Name:9800000002
+```
+
+The next seed (`npm run db:seed`, or `./deploy.sh seed` on the server) makes each tester the owner of their own flat, in the order listed: A-103, A-202, A-203, A-301, A-302, A-401, A-402.
+- Their numbers are hidden in the directory.
+- Their flats start with no votes cast.
+- The flats' earlier payments show the tester as the payer.
+
+A number can be written with or without `+91` or spaces.
+
+### Simulated neighbours
+
+With `SIMULATE_NEIGHBOURS=true`, seeded residents act on their own:
+- they vote in a poll while someone has it open
+- they reply in chat
+- they answer visitors at the gate
+- complaints and SOS alerts move along
+
+This keeps a one-person demo lively, but with several real testers it looks like a bug, so it's off by default. While the API runs, the **Simulated neighbours** switch in the app's Demo Controls (tap your photo on Home) turns it on or off for everyone on that server. After a restart, the setting in `.env` applies again.
+
 ## Checks
 
 ```bash

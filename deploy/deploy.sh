@@ -65,6 +65,11 @@ NODE_ENV=development
 OTP_DEV_CODE=123456
 DEV_TOOLS=true
 OTP_REQUESTS_PER_MIN=30
+# Seeded neighbours vote, reply in chat and answer visitors on their own (the app can switch it).
+SIMULATE_NEIGHBOURS=false
+
+# Real testers with their own numbers; ./deploy.sh seed makes each the owner of a flat (A-103, A-202, …).
+# SEED_TESTERS=Name:+919800000001,Other Name:9800000002
 
 # Production mode only: browser origins allowed to call the API (comma-separated).
 CORS_ORIGINS=http://localhost:8081
