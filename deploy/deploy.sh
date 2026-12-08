@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Nestora API on EC2 (Docker Compose, Amazon RDS PostgreSQL). Run from anywhere; see README.md.
 #
-#   ./deploy.sh setup-server   once per server: install Docker (Ubuntu), add swap on small instances
+#   ./deploy.sh setup-server   once per server: install Docker (Amazon Linux or Ubuntu), add swap if small
 #   ./deploy.sh                deploy or update: create .env on the first run, git pull, build, migrate, start
 #   ./deploy.sh seed           load the demo society (ERASES every table first)
 #   ./deploy.sh check-db       test the RDS connection (network, password, SSL, PostgreSQL version)
@@ -200,13 +200,42 @@ cmd_backup() {
   ok "Uploaded files saved to deploy/backups/$file (the database is backed up by RDS snapshots)"
 }
 
+# Amazon Linux packages Docker without the Compose and Buildx plugins: fetch them from Docker's releases.
+install_docker_plugins() {
+  local dir=/usr/local/lib/docker/cli-plugins arch tag
+  sudo mkdir -p "$dir"
+  if ! docker compose version >/dev/null 2>&1; then
+    info "Installing the Docker Compose plugin"
+    sudo curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" -o "$dir/docker-compose"
+    sudo chmod +x "$dir/docker-compose"
+  fi
+  if ! docker buildx version >/dev/null 2>&1; then
+    info "Installing the Docker Buildx plugin"
+    arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+    tag="$(curl -fsSL https://api.github.com/repos/docker/buildx/releases/latest | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+    [ -n "$tag" ] || die "Couldn't look up the latest Docker Buildx release. Try again in a minute."
+    sudo curl -fsSL "https://github.com/docker/buildx/releases/download/$tag/buildx-$tag.linux-$arch" -o "$dir/docker-buildx"
+    sudo chmod +x "$dir/docker-buildx"
+  fi
+}
+
 cmd_setup_server() {
-  command -v apt-get >/dev/null || die "setup-server supports Ubuntu/Debian. Install Docker with the Compose plugin yourself."
-  info "Installing Docker, Compose and git"
-  sudo apt-get update -y
-  sudo apt-get install -y docker.io docker-compose-v2 docker-buildx git curl openssl
+  if command -v apt-get >/dev/null; then
+    info "Installing Docker, Compose and git (Ubuntu/Debian)"
+    sudo apt-get update -y
+    sudo apt-get install -y docker.io docker-compose-v2 docker-buildx git curl openssl
+  elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+    local pm
+    pm="$(command -v dnf >/dev/null && echo dnf || echo yum)"
+    info "Installing Docker and git (Amazon Linux)"
+    sudo "$pm" install -y docker git openssl
+  else
+    die "setup-server supports Ubuntu, Debian and Amazon Linux. Install Docker with the Compose plugin yourself."
+  fi
+  install_docker_plugins
   sudo systemctl enable --now docker
   sudo usermod -aG docker "$USER"
+  docker compose version >/dev/null 2>&1 || die "Docker Compose didn't install correctly."
   local mem_mb
   mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
   if [ "$mem_mb" -lt 1900 ] && ! swapon --show | grep -q .; then

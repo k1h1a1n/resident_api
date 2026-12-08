@@ -18,7 +18,7 @@ internet ─► Caddy :80 / :443 ─► Nestora API :3000 (internal) ─► Amaz
 **RDS.** The engine version must be **PostgreSQL 18.x**, because the migrations use `uuidv7()`. Check the version in the database's Configuration tab. You'll need the endpoint, the master username and the password. The database can stay "not publicly accessible" as long as it's in the same VPC as the EC2 server.
 
 **EC2.**
-- **AMI:** Ubuntu Server 24.04 LTS.
+- **AMI:** Amazon Linux 2023 (you log in as `ec2-user`) or Ubuntu 24.04 (you log in as `ubuntu`).
 - **Instance type:** `t3.small` or `t4g.small` (2 GB of memory). A 1 GB instance works too; `setup-server` adds swap so the build doesn't run out of memory.
 - **Disk:** 20 GB.
 - **VPC:** the same one as RDS.
@@ -40,15 +40,18 @@ git add -A && git commit -m "Describe the change" && git push
 
 ## 3. First deploy (on the EC2 server)
 
-```bash
-ssh ubuntu@<elastic-ip>
+The commands below are for Amazon Linux. On Ubuntu, log in as `ubuntu@` and install git with `sudo apt-get install -y git`.
 
+```bash
+ssh -i <your-key>.pem ec2-user@<elastic-ip>
+
+sudo dnf install -y git
 git clone https://github.com/k1h1a1n/resident_api.git
 cd resident_api/deploy
 ./deploy.sh setup-server   # installs Docker; adds swap on small instances
 exit                       # log out and back in so Docker works without sudo
 
-ssh ubuntu@<elastic-ip>
+ssh -i <your-key>.pem ec2-user@<elastic-ip>
 cd resident_api/deploy
 ./deploy.sh                # asks for the RDS details once, then builds and starts
 ./deploy.sh seed           # optional: load the demo society (erases every table first)
